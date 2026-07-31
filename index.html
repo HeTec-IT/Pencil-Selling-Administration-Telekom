@@ -3,11 +3,12 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Pencil Selling Administration</title>
+<title>Pencil Selling Administration – Telekom</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&display=swap" rel="stylesheet">
 <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-auth-compat.js"></script>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
   body{font-family:'Inter',-apple-system,system-ui,sans-serif;background:#f1f5f9;color:#0f172a;min-height:100vh}
@@ -85,6 +86,14 @@
   .brand .dot{width:9px;height:9px;border-radius:50%;flex-shrink:0}
   .brand .cnt{font-size:11px;font-weight:900;padding:1px 7px;border-radius:999px;background:rgba(0,0,0,.14)}
 
+  /* Haupt-Tabs */
+  .tabbar{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:18px;background:#fff;border-radius:16px;padding:6px;box-shadow:0 2px 10px rgba(15,23,42,.06)}
+  .tabbtn{flex:1;min-width:130px;padding:11px 14px;border:none;border-radius:12px;background:transparent;color:#64748b;font-weight:800;font-size:13px;cursor:pointer;font-family:inherit;transition:all .15s;white-space:nowrap}
+  .tabbtn:hover{background:#f1f5f9;color:#334155}
+  .tabbtn.on{background:linear-gradient(135deg,#2563eb,#1d4ed8);color:#fff;box-shadow:0 4px 14px rgba(37,99,235,.3)}
+  .tabpanel{display:none}
+  .tabpanel.on{display:block}
+
   select{padding:9px 12px;font-size:13px;border:1.5px solid #e2e8f0;border-radius:10px;font-family:inherit;background:#fff;font-weight:600;cursor:pointer;outline:none}
 
   /* Coaching-Analyse-Balken */
@@ -99,6 +108,8 @@
   .reason-item{padding:11px 13px;border-bottom:1px solid #f1f5f9;display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
   .reason-item:last-child{border-bottom:none}
   .reason-list{max-height:340px;overflow-y:auto;border:1px solid #eef2f9;border-radius:12px}
+  .flabel{display:block;font-size:12px;font-weight:800;color:#334155;margin-bottom:5px}
+  .linklike{background:none;border:none;color:#0369a1;font-weight:800;cursor:pointer;text-decoration:underline;font-size:12px;padding:0;font-family:inherit}
 </style>
 </head>
 <body>
@@ -120,12 +131,23 @@
   <header>
     <div class="logo">📊</div>
     <div style="flex:1">
-      <h1>Pencil Selling Administration</h1>
+      <h1>Pencil Selling Administration – Telekom</h1>
       <div class="sub">HeTec GmbH · Übersicht &amp; News-Ticker</div>
     </div>
     <button class="btn btn-ghost btn-sm" onclick="location.reload()">↻ Neu laden</button>
   </header>
 
+
+  <div class="tabbar" id="mainTabs">
+    <button class="tabbtn" data-tab="uebersicht" onclick="switchTab('uebersicht')">📈 Übersicht</button>
+    <button class="tabbtn" data-tab="mitarbeiterverwaltung" onclick="switchTab('mitarbeiterverwaltung')">👥 Mitarbeiterverwaltung</button>
+    <button class="tabbtn" data-tab="mitarbeiter" onclick="switchTab('mitarbeiter')">👤 Mitarbeiter</button>
+    <button class="tabbtn" data-tab="coaching" onclick="switchTab('coaching')">🎯 Coaching-Analyse</button>
+    <button class="tabbtn" data-tab="skip" onclick="switchTab('skip')">⏭️ Skip-Limits</button>
+    <button class="tabbtn" data-tab="news" onclick="switchTab('news')">📢 News-Ticker</button>
+  </div>
+
+  <div class="tabpanel" data-panel="uebersicht">
   <!-- KPIs -->
   <div class="card">
     <h2>📈 Überblick</h2>
@@ -164,21 +186,51 @@
     <div class="kpis" id="kpis"><div class="empty" style="grid-column:1/-1">Lade Daten…</div></div>
     <div id="exemptInfo"></div>
   </div>
-
   <!-- DSL -->
   <div class="card">
     <h2>🌐 DSL-Anbieter der Kunden</h2>
-    <div class="hint">Welchen Anbieter hatte der Kunde bisher – und wie oft wurde daraufhin ein DSL-Angebot gemacht? o2-Bestandskunden fallen nicht mehr aus der Auswertung.</div>
+    <div class="hint">Welchen Anbieter hatte der Kunde bisher – und wie oft wurde daraufhin ein DSL-Angebot gemacht?</div>
     <div id="dsl"><div class="empty">Lade Daten…</div></div>
   </div>
+  </div>
 
+  <div class="tabpanel" data-panel="mitarbeiterverwaltung">
+  <!-- ══════════ MITARBEITERVERWALTUNG ══════════ -->
+  <div class="card" id="inviteCard">
+    <h2>👥 Mitarbeiterverwaltung</h2>
+    <div class="hint">
+      Mitarbeiter registrieren sich selbst direkt in Pencil Selling (Name, E-Mail, Passwort, Shop-Auswahl).
+      Hier siehst du alle Registrierungen, gibst neue Anfragen frei und kannst Shop, Rolle, Testnutzer-Kennzeichen
+      oder Status jederzeit ändern.
+    </div>
+
+    <div style="margin-top:8px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <div style="font-size:13px;font-weight:900;color:#0f172a">👥 Nutzer <span id="usrCount" style="color:#94a3b8;font-weight:700"></span></div>
+      <div style="flex:1"></div>
+      <select id="usrTab" onchange="renderUsers()">
+        <option value="all">Alle</option>
+        <option value="pending">Neu / wartet auf Freigabe</option>
+        <option value="approved">Freigegeben</option>
+        <option value="rejected">Abgelehnt</option>
+        <option value="gesperrt">Gesperrt</option>
+      </select>
+      <button class="btn btn-ghost btn-sm" onclick="loadUsers()">↻ Aktualisieren</button>
+    </div>
+    <div id="usrMsg"></div>
+    <div id="usrList" style="margin-top:12px"><div class="empty">Lade…</div></div>
+  </div>
+  </div>
+
+  <div class="tabpanel" data-panel="mitarbeiter">
   <!-- Mitarbeiter -->
   <div class="card">
     <h2>👥 Mitarbeiter</h2>
     <div class="hint">Vorgänge und Abschlussquote je Mitarbeiter im gewählten Zeitraum.</div>
     <div id="agents"><div class="empty">Lade Daten…</div></div>
   </div>
+  </div>
 
+  <div class="tabpanel" data-panel="coaching">
   <!-- Coaching -->
   <div class="card">
     <h2>🎯 Coaching-Analyse</h2>
@@ -192,7 +244,9 @@
     <div id="coachOffer" style="margin-top:20px"></div>
     <div id="coachCost" style="margin-top:20px"></div>
   </div>
+  </div>
 
+  <div class="tabpanel" data-panel="skip">
   <!-- Skip-Limits -->
   <div class="card">
     <h2>⏭️ Skip-Limits &amp; Gründe</h2>
@@ -211,7 +265,9 @@
     </div>
     <div id="skipReasons"><div class="empty">Lade Daten…</div></div>
   </div>
+  </div>
 
+  <div class="tabpanel" data-panel="news">
   <!-- News -->
   <div class="card">
     <h2>📢 News-Ticker</h2>
@@ -239,10 +295,42 @@
     </div>
     <div id="newsMsg"></div>
   </div>
+  </div>
+
+</div>
+
+<!-- ══ EIGENES TESTKONTO VOLLSTÄNDIG LÖSCHEN ══ -->
+<div id="ownAccountDeleteModal" style="display:none;position:fixed;inset:0;z-index:1000;background:rgba(15,23,42,.68);align-items:center;justify-content:center;padding:18px">
+  <div style="width:100%;max-width:470px;background:#fff;border-radius:20px;padding:24px;box-shadow:0 24px 80px rgba(0,0,0,.38)">
+    <div style="display:flex;align-items:flex-start;gap:12px;margin-bottom:14px">
+      <div style="width:44px;height:44px;display:flex;align-items:center;justify-content:center;border-radius:13px;background:#fef2f2;font-size:23px;flex-shrink:0">🗑️</div>
+      <div>
+        <div style="font-size:17px;font-weight:900;color:#991b1b">Eigenes Testkonto vollständig löschen</div>
+        <div style="font-size:12.5px;line-height:1.5;color:#64748b;margin-top:4px">Gelöscht werden ausschließlich dein Firebase-Login und dein Benutzerprofil <b>users/{uid}</b>. Statistiken, Angebote und andere Nutzer bleiben erhalten.</div>
+      </div>
+    </div>
+
+    <div style="padding:12px 14px;border-radius:12px;background:#fff7ed;border:1.5px solid #fed7aa;color:#9a3412;font-size:12.5px;line-height:1.5;margin-bottom:15px">
+      <b>Achtung:</b> Danach wirst du sofort abgemeldet. Für den nächsten Test musst du dich mit <b>d.dasilva@hetec-gmbh.de</b> neu registrieren und die E-Mail-Adresse erneut bestätigen.
+    </div>
+
+    <label class="flabel" for="ownDeletePassword">Aktuelles Firebase-Passwort</label>
+    <input type="password" id="ownDeletePassword" placeholder="Passwort eingeben" autocomplete="current-password">
+
+    <label class="flabel" for="ownDeleteConfirm" style="margin-top:13px">Zur Bestätigung LÖSCHEN eingeben</label>
+    <input type="text" id="ownDeleteConfirm" placeholder="LÖSCHEN" autocomplete="off">
+
+    <div id="ownDeleteError" class="msg err" style="display:none;margin-top:13px"></div>
+
+    <div style="display:flex;justify-content:flex-end;gap:9px;margin-top:18px;flex-wrap:wrap">
+      <button class="btn btn-ghost" id="ownDeleteCancelBtn" onclick="closeOwnAccountDeleteDialog()">Abbrechen</button>
+      <button class="btn btn-danger" id="ownDeleteConfirmBtn" onclick="deleteOwnAdminTestAccount()">🗑 Konto endgültig löschen</button>
+    </div>
+  </div>
 </div>
 
 <script>
-// ══ Firebase (dieselbe DB wie Pencil Selling Telekom) ══
+// ══ Firebase (dieselbe DB wie Pencil Selling) ══
 const FB = {
   apiKey: "AIzaSyAgfOR1lVoAA_ta7gwKIdo6fJ4d0g4XB0w",
   authDomain: "pencil-selling-telekom.firebaseapp.com",
@@ -251,18 +339,21 @@ const FB = {
   messagingSenderId: "1058140654469",
   appId: "1:1058140654469:web:ba0b872dc1b546e09752ec"
 };
-const ADMIN_PW = 'telekom2026';   // gleiches Passwort wie in Pencil Selling
+// Die Statistik-App immer ausdrücklich als [DEFAULT]-App initialisieren.
+// So funktioniert die Seite auch dann, wenn die separate Auth-App bereits existiert.
+const statsApp = firebase.apps.find(a => a.name === '[DEFAULT]') || firebase.initializeApp(FB);
 const NEWS_MAX = 5;
 
-// ── Nur Telekom: dieses Dashboard gehört zum Telekom-Repo ──
+// ── Marken: je Marke ein eigenes Firestore-Dokument (news/o2, news/telekom, …) ──
 const BRANDS = [
-  { id:'telekom',  label:'Telekom',  color:'#A6216E' }
+  { id:'telekom',  label:'Telekom',  color:'#e20074' }
 ];
 let brand = 'telekom';            // dieses Dashboard kennt nur Telekom
 let newsByBrand = {};             // { telekom:[…] }
 let dirty = {};                   // { telekom:true } = ungespeicherte Änderungen
 
-let db = null, rows = [];
+let db = firebase.firestore(statsApp), rows = [];
+window.rows = rows;
 
 // Bequemer Zugriff auf die Meldungen der aktuellen Marke
 function curNews(){
@@ -271,30 +362,54 @@ function curNews(){
 }
 
 // ── Login ──
-function doLogin(){
+// Prüft das Passwort jetzt per echtem Firebase-Login (fest verknüpft mit
+// PS_ADMIN_EMAIL). Dadurch kennen die Firestore-Regeln den Admin und die
+// Mitarbeiterverwaltung bekommt Zugriff (vorher: "Missing or insufficient
+// permissions", weil ohne echten Login niemand angemeldet war).
+async function doLogin(){
   const v = document.getElementById('pw').value;
-  if (v !== ADMIN_PW){
-    document.getElementById('loginErr').style.display = 'block';
-    return;
+  const btn = document.querySelector('#login .btn');
+  const err = document.getElementById('loginErr');
+  err.style.display = 'none';
+  if (btn){ btn.disabled = true; btn.textContent = 'Prüfe…'; }
+  try {
+    const cred = await getAdminAuth().signInWithEmailAndPassword(PS_ADMIN_EMAIL, v);
+    if (cred.user) await cred.user.getIdToken(true);
+    await ensureAdminProfile();
+    try { sessionStorage.setItem('hetec_admin', '1'); } catch(e){}
+    start();
+  } catch(e){
+    console.error('Admin-Login fehlgeschlagen:', e);
+    err.textContent = e && e.code === 'permission-denied'
+      ? 'Firestore-Regeln noch nicht aktualisiert.'
+      : 'Anmeldung fehlgeschlagen. Passwort prüfen.';
+    err.style.display = 'block';
   }
-  try { sessionStorage.setItem('hetec_admin', '1'); } catch(e){}
-  start();
+  if (btn){ btn.disabled = false; btn.textContent = 'Anmelden'; }
 }
 document.getElementById('pw').addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
-try { if (sessionStorage.getItem('hetec_admin') === '1') setTimeout(start, 0); } catch(e){}
+
+// ── Haupt-Tabs ──
+function switchTab(name){
+  document.querySelectorAll('.tabbtn').forEach(b => b.classList.toggle('on', b.getAttribute('data-tab') === name));
+  document.querySelectorAll('.tabpanel').forEach(p => p.classList.toggle('on', p.getAttribute('data-panel') === name));
+  try { sessionStorage.setItem('hetec_admin_tab', name); } catch(e){}
+}
 
 function start(){
   document.getElementById('login').style.display = 'none';
   document.getElementById('app').style.display = 'block';
-  try {
-    const app = firebase.apps.length ? firebase.app() : firebase.initializeApp(FB);
-    db = firebase.firestore(app);
-  } catch(e){
-    alert('Keine Verbindung zu Firebase: ' + e.message);
+  let startTab = 'uebersicht';
+  try { startTab = sessionStorage.getItem('hetec_admin_tab') || 'uebersicht'; } catch(e){}
+  switchTab(startTab);
+  // Firebase wurde bereits vor dem Login sauber initialisiert.
+  if (!db){
+    alert('Keine Verbindung zur Statistik-Datenbank. Bitte die Seite neu laden.');
     return;
   }
   loadNews();
   loadStats();
+  try { loadUsers(); } catch(e){}
 }
 
 // ══ NEWS ══
@@ -557,6 +672,8 @@ async function delAgentRows(i){
     // Lokal entfernen und alles neu aufbauen
     rows = rows.filter(r => (r.user||'').toString().trim() !== a);
     fillShopDropdown();
+    window.rows = rows;
+    try { fillShopSuggestions(); } catch(e){}
     fillEmpDropdown();
     renderAll();
     skipMsg('✅ ' + entries.length + ' Vorgänge von ' + a + ' gelöscht.', true);
@@ -1059,6 +1176,435 @@ function kpi(l, v, s, c){
          (s ? '<div class="sub">' + s + '</div>' : '') + '</div>';
 }
 function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m])); }
+
+// ══════════════════════════════════════════════════════════════════
+//  MITARBEITER & EINLADUNGEN  (eigenes Telekom-Projekt: pencil-selling-telekom)
+//  Dasselbe Projekt wie die Statistik oben (FB/statsApp) — keine separate
+//  App-Instanz nötig, komplett unabhängig von o2/beta-pencil-selling.
+// ══════════════════════════════════════════════════════════════════
+const PS_ADMIN_EMAIL = 'd.dasilva@hetec-gmbh.de';
+
+function getAuthApp(){
+  return statsApp;
+}
+
+function getAuthDb(){
+  return db;
+}
+function getAdminAuth(){
+  return firebase.auth(getAuthApp());
+}
+
+// Erstellt das Firestore-Profil des Administrators automatisch, falls es fehlt.
+// Firebase Authentication allein erzeugt kein Dokument in users/{uid}.
+async function ensureAdminProfile(){
+  const user = getAdminAuth().currentUser;
+  if (!user) throw new Error('Kein Administrator angemeldet.');
+  if ((user.email || '').toLowerCase() !== PS_ADMIN_EMAIL.toLowerCase()) {
+    await getAdminAuth().signOut();
+    throw new Error('Dieses Konto ist nicht als Administrator zugelassen.');
+  }
+
+  const ref = getAuthDb().collection('users').doc(user.uid);
+  const snap = await ref.get();
+  const serverNow = firebase.firestore.FieldValue.serverTimestamp();
+
+  if (!snap.exists){
+    await ref.set({
+      email: PS_ADMIN_EMAIL,
+      name: 'Diego da Silva',
+      vorname: 'Diego',
+      nachname: 'da Silva',
+      role: 'admin',
+      active: true,
+      status: 'approved',
+      isTestUser: false,
+      shopId: '',
+      shop: 'Verwaltung / Alle Shops',
+      createdAt: serverNow,
+      updatedAt: serverNow
+    });
+  } else {
+    const data = snap.data() || {};
+    const patch = {
+      email: PS_ADMIN_EMAIL,
+      role: 'admin',
+      active: true,
+      status: 'approved',
+      isTestUser: false,
+      updatedAt: serverNow
+    };
+    if (!data.name) patch.name = 'Diego da Silva';
+    if (!data.vorname) patch.vorname = 'Diego';
+    if (!data.nachname) patch.nachname = 'da Silva';
+    if (!data.shop) patch.shop = 'Verwaltung / Alle Shops';
+    await ref.set(patch, { merge: true });
+  }
+}
+
+// Die bestehende Firebase-Sitzung erst jetzt prüfen, nachdem AUTH_FB definiert ist.
+function restoreAdminSession(){
+  let marked = false;
+  try { marked = sessionStorage.getItem('hetec_admin') === '1'; } catch(e){}
+  if (!marked) return;
+
+  getAdminAuth().onAuthStateChanged(async user => {
+    if (!user){
+      try { sessionStorage.removeItem('hetec_admin'); } catch(e){}
+      return;
+    }
+    try {
+      await user.getIdToken(true);
+      await ensureAdminProfile();
+      start();
+    } catch(e){
+      console.error('Admin-Sitzung konnte nicht wiederhergestellt werden:', e);
+      try { sessionStorage.removeItem('hetec_admin'); } catch(_){}
+    }
+  });
+}
+
+const SHOP_NAMES = {
+  'telekom-crailsheim': 'HeTec Handytarifmakler (Crailsheim)'
+};
+const ROLE_NAMES = { verkaeufer: 'Verkäufer', filialleiter: 'Filialleiter', admin: 'Administrator' };
+
+function fmtWhen(ts){
+  try {
+    if (!ts) return '—';
+    if (ts.toDate) return ts.toDate().toLocaleDateString('de-DE');
+    if (typeof ts === 'number') return new Date(ts).toLocaleDateString('de-DE');
+  } catch(e){}
+  return '—';
+}
+
+// ── Mitarbeiter-Liste (nur noch users – keine Einladungen mehr) ──
+async function loadUsers(){
+  const box = document.getElementById('usrList');
+  box.innerHTML = '<div class="empty">Lade…</div>';
+  try {
+    await ensureAdminProfile();
+    const snap = await getAuthDb().collection('users').get();
+    window.__usrRows = snap.docs.map(d => Object.assign({ id: d.id }, d.data()));
+    renderUsers();
+  } catch(e){
+    box.innerHTML = '<div class="empty">Fehler: '+esc(e.message||'')+'</div>';
+  }
+}
+
+function usrBadge(status){
+  const m = {
+    pending:  ['Neu','#fef9c3','#a16207'],
+    approved: ['Freigegeben','#dcfce7','#15803d'],
+    rejected: ['Abgelehnt','#fee2e2','#b91c1c'],
+    gesperrt: ['Gesperrt','#fee2e2','#b91c1c']
+  }[status] || ['—','#f1f5f9','#64748b'];
+  return '<span style="display:inline-block;font-size:11px;font-weight:800;padding:2px 9px;border-radius:999px;background:'+m[1]+';color:'+m[2]+';margin-right:6px">'+m[0]+'</span>';
+}
+
+function renderUsers(){
+  const rows = window.__usrRows || [];
+  const tab = (document.getElementById('usrTab')||{}).value || 'all';
+  const filtered = rows
+    .filter(r => tab==='all' ? true : r.status===tab)
+    .sort((a,b) => {
+      const rank = s => s==='pending' ? 0 : 1;
+      const d = rank(a.status) - rank(b.status);
+      if (d) return d;
+      return (b.createdAt||0) - (a.createdAt||0);
+    });
+
+  document.getElementById('usrCount').textContent = '(' + filtered.length + ')';
+  const box = document.getElementById('usrList');
+  if (!filtered.length){ box.innerHTML = '<div class="empty">Keine Einträge.</div>'; return; }
+
+  let h = '';
+  filtered.forEach(r => {
+    const isProtectedAdmin = (r.email || '').toLowerCase() === PS_ADMIN_EMAIL.toLowerCase();
+    const name = esc(r.name || ((r.vorname||'')+' '+(r.nachname||'')).trim()) || esc(r.email||'');
+    const shopOpts = Object.keys(SHOP_NAMES).map(id =>
+      '<option value="'+id+'"'+(id===r.shopId?' selected':'')+'>'+SHOP_NAMES[id]+'</option>'
+    ).join('');
+    const roleOpts = Object.keys(ROLE_NAMES).map(id =>
+      '<option value="'+id+'"'+(id===r.role?' selected':'')+'>'+ROLE_NAMES[id]+'</option>'
+    ).join('');
+
+    // Weitere Standorte: standardmäßig ist jeder Mitarbeiter stationär auf
+    // seinem Heimatshop (shopId) und kann im Pencil Selling nicht wechseln.
+    // Erst ein Eintrag in extraShopIds gibt zusätzliche Standorte frei.
+    const extraIds = Array.isArray(r.extraShopIds) ? r.extraShopIds : [];
+    const extraN = extraIds.length;
+    const extraBadgeTxt = extraN ? '🌍 '+extraN+' weitere'+(extraN===1?'r':'')+' Standort'+(extraN===1?'':'e') : '🔒 Stationär';
+    const extraBadgeCss = extraN ? 'color:#15803d;background:#dcfce7' : 'color:#9a3412;background:#fff7ed';
+    const extraChecks = Object.keys(SHOP_NAMES).filter(id => id !== r.shopId).map(id =>
+      '<label style="display:flex;align-items:center;gap:5px;font-size:11.5px;font-weight:700;color:#334155;background:#f8fafc;border:1.5px solid #e2e8f0;padding:6px 10px;border-radius:9px;cursor:pointer">'
+      + '<input type="checkbox" onchange="usrToggleExtraShop(\''+r.id+'\',\''+id+'\',this.checked)" '+(extraIds.includes(id)?'checked':'')+' style="width:14px;height:14px;cursor:pointer">'
+      + SHOP_NAMES[id] + '</label>'
+    ).join('');
+
+    h += '<div style="border:1px solid '+(isProtectedAdmin?'#bfdbfe':'#e2e8f0')+';background:'+(isProtectedAdmin?'#eff6ff':'#fff')+';border-radius:12px;padding:13px 14px;margin-bottom:10px">'
+      + '<div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap">'
+      + '<div style="min-width:200px">'
+      +   '<div style="font-weight:800;font-size:14px;color:#0f172a">'+(name||'–')+'</div>'
+      +   '<div style="font-size:12.5px;color:#475569;margin:2px 0 6px">'+esc(r.email||'—')+'</div>'
+      +   '<div>'+usrBadge(r.status)+(isProtectedAdmin?'<span style="display:inline-block;font-size:11px;font-weight:800;padding:2px 9px;border-radius:999px;background:#dbeafe;color:#1d4ed8">Administrator · geschützt</span>':(r.isTestUser?'<span style="display:inline-block;font-size:11px;font-weight:800;padding:2px 9px;border-radius:999px;background:#ede9fe;color:#6d28d9">Testnutzer</span>':''))+'</div>'
+      +   '<div style="font-size:11px;color:#94a3b8;margin-top:5px">Registriert: '+fmtWhen(r.createdAt)+'</div>'
+      + '</div>'
+      + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">'
+      +   (isProtectedAdmin
+            ? '<span style="font-size:12.5px;font-weight:700;color:#1e40af;padding:9px 12px;background:#dbeafe;border-radius:10px">🏢 Verwaltung / Alle Shops</span><span style="font-size:12.5px;font-weight:700;color:#1e40af;padding:9px 12px;background:#dbeafe;border-radius:10px">Administrator</span>'
+            : '<select onchange="usrSetShop(\'' + r.id + '\',this.value)" style="font-size:12.5px">'+shopOpts+'</select>'
+              + '<select onchange="usrSetRole(\'' + r.id + '\',this.value)" style="font-size:12.5px">'+roleOpts+'</select>'
+              + '<label style="display:flex;align-items:center;gap:5px;font-size:11.5px;font-weight:700;color:#64748b;cursor:pointer"><input type="checkbox" onchange="usrSetTest(\'' + r.id + '\',this.checked)" '+(r.isTestUser?'checked':'')+' style="width:15px;height:15px;cursor:pointer">Test</label>')
+      + '</div>'
+      + '<div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">'
+      +   (isProtectedAdmin
+            ? '<span style="font-size:11.5px;font-weight:800;color:#1d4ed8;padding:7px 10px;border-radius:9px;background:#dbeafe">🔒 Nicht deaktivierbar</span>' + '<button class="btn btn-sm btn-danger" onclick="openOwnAccountDeleteDialog()">🗑 Eigenes Testkonto löschen</button>'
+            : (!r.active ? '<button class="btn btn-sm" onclick="usrApprove(\'' + r.id + '\')">Freigeben</button>' : '')
+              + (r.status==='pending' ? '<button class="btn btn-sm btn-danger" onclick="usrReject(\'' + r.id + '\')">Ablehnen</button>' : '')
+              + (r.active ? '<button class="btn btn-sm btn-danger" onclick="usrDeactivate(\'' + r.id + '\')">Deaktivieren</button>' : '')
+              + '<button class="btn btn-sm btn-danger" onclick="usrDelete(\'' + r.id + '\')">Löschen</button>')
+      + '</div>'
+      + '</div>'
+      + (isProtectedAdmin ? '' :
+        '<div style="margin-top:10px;padding-top:10px;border-top:1px solid #f1f5f9">'
+        + '<div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap">'
+        +   '<span id="extraBadge-'+r.id+'" style="font-size:11px;font-weight:800;padding:3px 10px;border-radius:999px;'+extraBadgeCss+'">'+extraBadgeTxt+'</span>'
+        +   '<button type="button" class="linklike" onclick="toggleExtraPanel(\''+r.id+'\')">Weitere Standorte verwalten</button>'
+        + '</div>'
+        + '<div id="extra-'+r.id+'" style="display:none;flex-wrap:wrap;gap:7px;margin-top:9px">'+extraChecks+'</div>'
+        + '</div>')
+      + '</div>';
+  });
+  box.innerHTML = h;
+}
+
+async function usrApprove(uid){
+  if (isAdminUid(uid)) return alert('Das Administrator-Konto ist bereits freigegeben.');
+  try { await getAuthDb().collection('users').doc(uid).update({ active:true, status:'approved' }); loadUsers(); }
+  catch(e){ alert(e.message); }
+}
+async function usrReject(uid){
+  if (isAdminUid(uid)) return alert('Das Administrator-Konto kann nicht abgelehnt werden.');
+  try { await getAuthDb().collection('users').doc(uid).update({ active:false, status:'rejected' }); loadUsers(); }
+  catch(e){ alert(e.message); }
+}
+async function usrDeactivate(uid){
+  if (isAdminUid(uid)) return alert('Das Administrator-Konto kann nicht deaktiviert werden.');
+  try { await getAuthDb().collection('users').doc(uid).update({ active:false, status:'gesperrt' }); loadUsers(); }
+  catch(e){ alert(e.message); }
+}
+async function usrSetShop(uid, shopId){
+  if (isAdminUid(uid)) return;
+  try {
+    const row = (window.__usrRows||[]).find(r => r.id===uid);
+    const extraShopIds = Array.isArray(row && row.extraShopIds)
+      ? row.extraShopIds.filter(id => id !== shopId)
+      : [];
+    await getAuthDb().collection('users').doc(uid).update({
+      shopId: shopId,
+      shop: SHOP_NAMES[shopId] || '',
+      extraShopIds: extraShopIds
+    });
+    await loadUsers();
+  }
+  catch(e){ alert(e.message); }
+}
+async function usrSetRole(uid, role){
+  if (isAdminUid(uid)) return;
+  try { await getAuthDb().collection('users').doc(uid).update({ role: role }); }
+  catch(e){ alert(e.message); }
+}
+async function usrSetTest(uid, checked){
+  if (isAdminUid(uid)) return;
+  try { await getAuthDb().collection('users').doc(uid).update({ isTestUser: !!checked }); }
+  catch(e){ alert(e.message); }
+}
+
+function toggleExtraPanel(uid){
+  const el = document.getElementById('extra-'+uid);
+  if (!el) return;
+  el.style.display = (el.style.display === 'flex') ? 'none' : 'flex';
+}
+
+function updateExtraBadge(uid){
+  const row = (window.__usrRows||[]).find(r => r.id===uid);
+  const el = document.getElementById('extraBadge-'+uid);
+  if (!row || !el) return;
+  const n = (row.extraShopIds||[]).length;
+  el.textContent = n ? '🌍 '+n+' weitere'+(n===1?'r':'')+' Standort'+(n===1?'':'e') : '🔒 Stationär';
+  el.style.background = n ? '#dcfce7' : '#fff7ed';
+  el.style.color = n ? '#15803d' : '#9a3412';
+}
+
+// Freigabe weiterer Standorte: ohne Eintrag bleibt der Mitarbeiter stationär
+// und kann im Pencil Selling nur seinen Heimatshop (shopId) nutzen.
+async function usrToggleExtraShop(uid, shopId, checked){
+  if (isAdminUid(uid)) return;
+  try {
+    const ref = getAuthDb().collection('users').doc(uid);
+    if (checked) await ref.update({ extraShopIds: firebase.firestore.FieldValue.arrayUnion(shopId) });
+    else await ref.update({ extraShopIds: firebase.firestore.FieldValue.arrayRemove(shopId) });
+    const row = (window.__usrRows||[]).find(r => r.id===uid);
+    if (row){
+      const cur = new Set(row.extraShopIds || []);
+      if (checked) cur.add(shopId); else cur.delete(shopId);
+      row.extraShopIds = [...cur];
+    }
+    updateExtraBadge(uid);
+  } catch(e){ alert(e.message); }
+}
+function isAdminUid(uid){
+  const row = (window.__usrRows||[]).find(r => r.id===uid);
+  return !!row && (row.email || '').toLowerCase() === PS_ADMIN_EMAIL.toLowerCase();
+}
+
+
+let ownAccountDeleteBusy = false;
+
+function setOwnDeleteError(message){
+  const box = document.getElementById('ownDeleteError');
+  if (!box) return;
+  box.textContent = message || '';
+  box.style.display = message ? 'block' : 'none';
+}
+
+function openOwnAccountDeleteDialog(){
+  const user = getAdminAuth().currentUser;
+  if (!user || (user.email || '').toLowerCase() !== PS_ADMIN_EMAIL.toLowerCase()){
+    alert('Die Löschfunktion ist ausschließlich für das aktuell angemeldete Administratorkonto verfügbar.');
+    return;
+  }
+  const modal = document.getElementById('ownAccountDeleteModal');
+  const pw = document.getElementById('ownDeletePassword');
+  const confirmInput = document.getElementById('ownDeleteConfirm');
+  if (pw) pw.value = '';
+  if (confirmInput) confirmInput.value = '';
+  setOwnDeleteError('');
+  if (modal) modal.style.display = 'flex';
+  setTimeout(() => { try { pw.focus(); } catch(e){} }, 50);
+}
+
+function closeOwnAccountDeleteDialog(){
+  if (ownAccountDeleteBusy) return;
+  const modal = document.getElementById('ownAccountDeleteModal');
+  if (modal) modal.style.display = 'none';
+  setOwnDeleteError('');
+}
+
+async function deleteOwnAdminTestAccount(){
+  if (ownAccountDeleteBusy) return;
+
+  const password = (document.getElementById('ownDeletePassword') || {}).value || '';
+  const confirmation = ((document.getElementById('ownDeleteConfirm') || {}).value || '').trim();
+  const btn = document.getElementById('ownDeleteConfirmBtn');
+  const cancelBtn = document.getElementById('ownDeleteCancelBtn');
+
+  if (!password){
+    setOwnDeleteError('Bitte dein aktuelles Firebase-Passwort eingeben.');
+    return;
+  }
+  if (confirmation.toLocaleUpperCase('de-DE') !== 'LÖSCHEN'){
+    setOwnDeleteError('Bitte zur Bestätigung exakt LÖSCHEN eingeben.');
+    return;
+  }
+
+  let currentUser = getAdminAuth().currentUser;
+  if (!currentUser || (currentUser.email || '').toLowerCase() !== PS_ADMIN_EMAIL.toLowerCase()){
+    setOwnDeleteError('Das Administratorkonto ist nicht mehr angemeldet. Bitte die Seite neu laden.');
+    return;
+  }
+
+  ownAccountDeleteBusy = true;
+  setOwnDeleteError('');
+  if (btn){ btn.disabled = true; btn.textContent = 'Lösche Konto…'; }
+  if (cancelBtn) cancelBtn.disabled = true;
+
+  let profileRef = null;
+  let profileBackup = null;
+
+  try {
+    // Firebase verlangt für eine sicherheitskritische Kontolöschung eine frische Anmeldung.
+    const credential = firebase.auth.EmailAuthProvider.credential(currentUser.email, password);
+    await currentUser.reauthenticateWithCredential(credential);
+
+    currentUser = getAdminAuth().currentUser;
+    if (!currentUser || (currentUser.email || '').toLowerCase() !== PS_ADMIN_EMAIL.toLowerCase()){
+      throw new Error('Sicherheitsprüfung des Administratorkontos fehlgeschlagen.');
+    }
+
+    const uid = currentUser.uid;
+    profileRef = getAuthDb().collection('users').doc(uid);
+    const profileSnap = await profileRef.get();
+    profileBackup = profileSnap.exists ? profileSnap.data() : null;
+
+    // Zuerst das Firestore-Profil entfernen.
+    if (profileSnap.exists) await profileRef.delete();
+
+    // Anschließend das eigene Firebase-Authentication-Konto löschen.
+    try {
+      await currentUser.delete();
+    } catch (authDeleteError){
+      // Falls Auth nicht gelöscht werden konnte, das Profil wiederherstellen,
+      // damit kein halbfertiger Zustand entsteht.
+      if (profileBackup && profileRef){
+        try { await profileRef.set(profileBackup); }
+        catch (restoreError){
+          console.error('Benutzerprofil konnte nach fehlgeschlagener Auth-Löschung nicht wiederhergestellt werden:', restoreError);
+        }
+      }
+      throw authDeleteError;
+    }
+
+    try {
+      sessionStorage.removeItem('hetec_admin');
+      sessionStorage.removeItem('hetec_admin_tab');
+    } catch(e){}
+
+    alert('Dein Testkonto wurde vollständig gelöscht. Du wirst jetzt abgemeldet und kannst dich anschließend erneut registrieren.');
+    location.reload();
+  } catch(e){
+    console.error('Eigenes Testkonto konnte nicht gelöscht werden:', e);
+    const code = e && e.code ? String(e.code) : '';
+    let message = 'Konto konnte nicht gelöscht werden: ' + (e && e.message ? e.message : 'Unbekannter Fehler');
+    if (code.includes('wrong-password') || code.includes('invalid-credential') || code.includes('invalid-login-credentials')){
+      message = 'Das eingegebene Passwort ist nicht korrekt.';
+    } else if (code.includes('too-many-requests')){
+      message = 'Zu viele Versuche. Bitte kurz warten und danach erneut probieren.';
+    } else if (code.includes('requires-recent-login')){
+      message = 'Die Anmeldung ist nicht mehr aktuell. Bitte abmelden, neu anmelden und die Löschung erneut starten.';
+    } else if (code.includes('permission-denied')){
+      message = 'Firestore verweigert die Löschung. Bitte die Regeln des Beta-Firebase-Projekts prüfen.';
+    }
+    setOwnDeleteError(message);
+  } finally {
+    ownAccountDeleteBusy = false;
+    if (btn){ btn.disabled = false; btn.textContent = '🗑 Konto endgültig löschen'; }
+    if (cancelBtn) cancelBtn.disabled = false;
+  }
+}
+
+async function usrDelete(uid){
+  if (isAdminUid(uid)) return alert('Das Administrator-Konto ist geschützt und kann hier nicht gelöscht werden.');
+  const row = (window.__usrRows||[]).find(r => r.id===uid);
+  const name = row ? (row.name || ((row.vorname||'')+' '+(row.nachname||'')).trim() || row.email) : 'diesen Nutzer';
+  if (!confirm('Nutzer „'+name+'\u201c wirklich löschen?\n\nDer Datensatz wird entfernt. Das Login-Konto in Firebase Authentication bleibt bestehen und muss dort separat gelöscht werden.')) return;
+  try { await getAuthDb().collection('users').doc(uid).delete(); loadUsers(); }
+  catch(e){ alert(e.message); }
+}
+
+// Shop-Vorschläge aus vorhandenen Beratungsdaten füllen (sobald Stats geladen sind)
+function fillShopSuggestions(){
+  try {
+    const dl = document.getElementById('shopList');
+    if (!dl || !window.rows) return;
+    const shops = [...new Set(window.rows.map(r => (r.shop||'').toString().trim()).filter(s => s && s.toLowerCase()!=='telekom'))].sort();
+    dl.innerHTML = shops.map(s => '<option value="'+esc(s)+'">').join('');
+  } catch(e){}
+}
+
+restoreAdminSession();
+
 </script>
 </body>
 </html>
