@@ -120,6 +120,7 @@
     <div style="font-size:40px;margin-bottom:10px">🔐</div>
     <h1>Pencil Selling</h1>
     <p>Administration</p>
+    <input type="text" id="loginEmail" placeholder="E-Mail" autocomplete="username" style="margin-bottom:10px">
     <input type="password" id="pw" placeholder="Passwort" autocomplete="current-password">
     <button class="btn" style="width:100%;margin-top:12px" onclick="doLogin()">Anmelden</button>
     <div id="loginErr" style="color:#dc2626;font-size:12.5px;font-weight:700;margin-top:11px;display:none">Falsches Passwort</div>
@@ -362,18 +363,21 @@ function curNews(){
 }
 
 // ── Login ──
-// Prüft das Passwort jetzt per echtem Firebase-Login (fest verknüpft mit
-// PS_ADMIN_EMAIL). Dadurch kennen die Firestore-Regeln den Admin und die
-// Mitarbeiterverwaltung bekommt Zugriff (vorher: "Missing or insufficient
-// permissions", weil ohne echten Login niemand angemeldet war).
+// Anmeldung per echtem Firebase-Login mit E-Mail + Passwort. Dadurch kennen
+// die Firestore-Regeln den Nutzer und die Mitarbeiterverwaltung bekommt
+// Zugriff. Zugelassen sind: der fest hinterlegte Bootstrap-Admin
+// (PS_ADMIN_EMAIL) sowie jeder freigegebene Mitarbeiter mit Rolle
+// "Administrator" (role:'admin', active:true) — siehe ensureAdminProfile().
 async function doLogin(){
+  const email = (document.getElementById('loginEmail').value || '').trim().toLowerCase();
   const v = document.getElementById('pw').value;
   const btn = document.querySelector('#login .btn');
   const err = document.getElementById('loginErr');
   err.style.display = 'none';
+  if (!email){ err.textContent = 'Bitte E-Mail eingeben.'; err.style.display = 'block'; return; }
   if (btn){ btn.disabled = true; btn.textContent = 'Prüfe…'; }
   try {
-    const cred = await getAdminAuth().signInWithEmailAndPassword(PS_ADMIN_EMAIL, v);
+    const cred = await getAdminAuth().signInWithEmailAndPassword(email, v);
     if (cred.user) await cred.user.getIdToken(true);
     await ensureAdminProfile();
     try { sessionStorage.setItem('hetec_admin', '1'); } catch(e){}
@@ -382,12 +386,15 @@ async function doLogin(){
     console.error('Admin-Login fehlgeschlagen:', e);
     err.textContent = e && e.code === 'permission-denied'
       ? 'Firestore-Regeln noch nicht aktualisiert.'
-      : 'Anmeldung fehlgeschlagen. Passwort prüfen.';
+      : (e && e.message === 'Dieses Konto hat keine Administratorrechte.'
+          ? e.message
+          : 'Anmeldung fehlgeschlagen. E-Mail/Passwort prüfen.');
     err.style.display = 'block';
   }
   if (btn){ btn.disabled = false; btn.textContent = 'Anmelden'; }
 }
 document.getElementById('pw').addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
+document.getElementById('loginEmail').addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
 
 // ── Haupt-Tabs ──
 function switchTab(name){
@@ -1195,19 +1202,31 @@ function getAdminAuth(){
   return firebase.auth(getAuthApp());
 }
 
-// Erstellt das Firestore-Profil des Administrators automatisch, falls es fehlt.
-// Firebase Authentication allein erzeugt kein Dokument in users/{uid}.
+// Erstellt/verifiziert das Firestore-Profil des angemeldeten Administrators.
+// Zwei Fälle:
+//  1) Bootstrap-Admin (PS_ADMIN_EMAIL): Profil wird wie bisher automatisch
+//     angelegt/gepflegt, falls es fehlt.
+//  2) Jeder andere Nutzer: sein Profil muss bereits existieren und
+//     role:'admin' + active:true haben (in der Mitarbeiterverwaltung über
+//     das Rollen-Dropdown vergeben). Wird NICHT automatisch angelegt oder
+//     überschrieben – nur geprüft. Fehlt die Berechtigung, wird abgemeldet.
 async function ensureAdminProfile(){
   const user = getAdminAuth().currentUser;
   if (!user) throw new Error('Kein Administrator angemeldet.');
-  if ((user.email || '').toLowerCase() !== PS_ADMIN_EMAIL.toLowerCase()) {
-    await getAdminAuth().signOut();
-    throw new Error('Dieses Konto ist nicht als Administrator zugelassen.');
-  }
+  const isBootstrap = (user.email || '').toLowerCase() === PS_ADMIN_EMAIL.toLowerCase();
 
   const ref = getAuthDb().collection('users').doc(user.uid);
   const snap = await ref.get();
   const serverNow = firebase.firestore.FieldValue.serverTimestamp();
+
+  if (!isBootstrap){
+    const data = snap.exists ? (snap.data() || {}) : null;
+    if (!data || data.role !== 'admin' || data.active !== true){
+      await getAdminAuth().signOut();
+      throw new Error('Dieses Konto hat keine Administratorrechte.');
+    }
+    return;
+  }
 
   if (!snap.exists){
     await ref.set({
