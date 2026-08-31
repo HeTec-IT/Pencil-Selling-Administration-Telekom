@@ -702,18 +702,25 @@ async function loadStats(){
     const snap = await db.collection('analytics').orderBy('ts','desc').limit(20000).get();
     rows = snap.docs.map(d => Object.assign({ __id:d.id, __col:'analytics' }, d.data()));
   } catch(e){
+    console.error('Analytics-Ladefehler:', e);
     // Fallback: manche Setups nutzen andere Collection-Namen
     try {
       const snap2 = await db.collection('rows').limit(3000).get();
       rows = snap2.docs.map(d => Object.assign({ __id:d.id, __col:'rows' }, d.data()));
-    } catch(e2){ rows = []; }
+    } catch(e2){ console.error('Fallback-Ladefehler:', e2); rows = []; }
   }
-  await loadSkipLimits();
-  fillShopDropdown();
-  fillEmpDropdown();
-  fillCoachShopDropdown();
-  fillCoachEmpDropdown();
-  renderAll();
+  console.log('[loadStats] geladene Vorgänge:', rows.length);
+  // Jede Teilstufe einzeln abgesichert: ein Fehler in einer Stufe darf nicht
+  // mehr verhindern, dass renderAll() am Ende trotzdem läuft (sonst bleibt
+  // die ganze Seite auf dem Anfangszustand "0" stehen, ohne sichtbaren Fehler).
+  try { await loadSkipLimits(); } catch(e){ console.error('Skip-Limits-Ladefehler:', e); }
+  try {
+    fillShopDropdown();
+    fillEmpDropdown();
+    fillCoachShopDropdown();
+    fillCoachEmpDropdown();
+  } catch(e){ console.error('Dropdown-Ladefehler:', e); }
+  try { renderAll(); } catch(e){ console.error('Render-Fehler:', e); }
 }
 
 // ── Coaching-Feldschlüssel: 1:1 wie im Pencil Selling ──
@@ -862,11 +869,23 @@ async function loadSkipLimits(){
   skipData = {};
   const agents = [...new Set(rows.map(r => (r.user||'').toString().trim()).filter(u => u && u !== '–' && u !== 'Unbekannt'))];
   const mk = monthKey();
+  // Statt pro Mitarbeiter zwei einzelne Requests (2×N, sequentiell) EINMAL
+  // die komplette (kleine) skip_limits-Collection laden. Bei mehr geladener
+  // Analytics-Historie wächst N und die alte Variante wurde spürbar langsam
+  // bis hängend – dieser eine Request bleibt unabhängig von N schnell.
+  const byId = {};
+  try {
+    const snap = await db.collection('skip_limits').get();
+    snap.docs.forEach(d => { byId[d.id] = d.data(); });
+  } catch(_){}
   for (const a of agents){
-    let count = 0, limit = 15, exempt = false;
-    try { const c = await db.collection('skip_limits').doc('skip_'+a+'_'+mk).get(); if (c.exists) count = c.data().count || 0; } catch(_){}
-    try { const l = await db.collection('skip_limits').doc('limit_'+a).get(); if (l.exists){ limit = l.data().max_limit || 15; exempt = l.data().exempt === true; } } catch(_){}
-    skipData[a] = { count, limit, exempt };
+    const c = byId['skip_'+a+'_'+mk];
+    const l = byId['limit_'+a];
+    skipData[a] = {
+      count: (c && c.count) || 0,
+      limit: (l && l.max_limit) || 15,
+      exempt: (l && l.exempt) === true
+    };
   }
 }
 
@@ -1095,7 +1114,7 @@ function renderSkip(){
     .filter(r => !isExemptRow(r))          // Freigeschaltete tauchen hier nicht auf
     .filter(r => r.skipReasonText && String(r.skipReasonText).trim())
     .map(r => ({ user:(r.user||'–').toString().trim(), ts:r.ts, text:String(r.skipReasonText).trim() }))
-    .sort((a,b) => new Date(b.ts) - new Date(a.ts));
+    .sort((a,b) => tsMillis(b.ts) - tsMillis(a.ts));
 
   // Mitarbeiter-Dropdown für die Gründe-Liste befüllen (unabhängig, damit
   // die Auswahl bei jedem renderSkip() erhalten bleibt).
@@ -1163,8 +1182,24 @@ function renderSkip(){
   box.innerHTML = h;
 }
 
+// Robuste Umwandlung eines ts-Feldwerts in Millisekunden seit Epoch – deckt
+// ISO-String, Zahl, JS-Date UND Firestore-Timestamp-Objekt (compat SDK:
+// .toMillis() bzw. {seconds,nanoseconds}) ab. Für Strings/Zahlen exakt das
+// bisherige Verhalten (Date.parse); Timestamp-Objekte ergaben vorher still
+// NaN und wurden dadurch aus jedem Zeitraum-Filter (außer "Alles") entfernt.
+function tsMillis(ts){
+  if (ts == null) return NaN;
+  if (ts instanceof Date) return ts.getTime();
+  if (typeof ts === 'number') return ts;
+  if (typeof ts === 'object'){
+    if (typeof ts.toMillis === 'function') return ts.toMillis();
+    if (typeof ts.seconds === 'number') return ts.seconds*1000 + Math.round((ts.nanoseconds||0)/1e6);
+  }
+  return Date.parse(ts);
+}
+
 function fmtDate(ts){
-  try { const d=new Date(ts); return d.toLocaleDateString('de-DE')+' · '+d.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'}); }
+  try { const d=new Date(tsMillis(ts)); return d.toLocaleDateString('de-DE')+' · '+d.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'}); }
   catch(e){ return ''; }
 }
 
@@ -1176,7 +1211,7 @@ function exportSkipCSV(){
     .filter(r => r.skipReasonText && String(r.skipReasonText).trim())
     .map(r => ({ user:(r.user||'–').toString().trim(), ts:r.ts, text:String(r.skipReasonText).trim() }))
     .filter(r => reFilter === '__all__' || r.user === reFilter)
-    .sort((a,b) => new Date(b.ts) - new Date(a.ts));
+    .sort((a,b) => tsMillis(b.ts) - tsMillis(a.ts));
   const lines = [['Mitarbeiter','Datum','Grund'].join(';')];
   reasons.forEach(r => lines.push([r.user, fmtDate(r.ts), '"'+r.text.replace(/"/g,'""')+'"'].join(';')));
   const blob = new Blob(['\ufeff'+lines.join('\n')], {type:'text/csv;charset=utf-8'});
@@ -1236,7 +1271,7 @@ function currentWindow(){
 function inRange(r){
   const w = currentWindow();
   if (!w) return true;               // "Alles"
-  const t = Date.parse(r.ts);
+  const t = tsMillis(r.ts);
   if (!Number.isFinite(t)) return false;
   return t >= w.from && t <= w.to;
 }
