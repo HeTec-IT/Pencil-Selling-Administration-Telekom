@@ -699,28 +699,27 @@ window.addEventListener('beforeunload', (e) => {
 // ══ STATISTIK ══
 async function loadStats(){
   try {
-    const snap = await db.collection('analytics').orderBy('ts','desc').limit(20000).get();
+    // Nicht nach "ts" sortiert begrenzen: In Alt-/Neudaten kann "ts" teils
+    // ISO-Text und teils ein echter Firestore-Timestamp sein. Firestore
+    // sortiert diese Typen getrennt; dadurch konnten gueltige Datensaetze
+    // (z.B. eines einzelnen Mitarbeiters) aus dem 3000er-Limit fallen.
+    const snap = await db.collection('analytics').get();
     rows = snap.docs.map(d => Object.assign({ __id:d.id, __col:'analytics' }, d.data()));
+    window.rows = rows;
   } catch(e){
-    console.error('Analytics-Ladefehler:', e);
     // Fallback: manche Setups nutzen andere Collection-Namen
     try {
       const snap2 = await db.collection('rows').limit(3000).get();
       rows = snap2.docs.map(d => Object.assign({ __id:d.id, __col:'rows' }, d.data()));
-    } catch(e2){ console.error('Fallback-Ladefehler:', e2); rows = []; }
+      window.rows = rows;
+    } catch(e2){ rows = []; }
   }
-  console.log('[loadStats] geladene Vorgänge:', rows.length);
-  // Jede Teilstufe einzeln abgesichert: ein Fehler in einer Stufe darf nicht
-  // mehr verhindern, dass renderAll() am Ende trotzdem läuft (sonst bleibt
-  // die ganze Seite auf dem Anfangszustand "0" stehen, ohne sichtbaren Fehler).
-  try { await loadSkipLimits(); } catch(e){ console.error('Skip-Limits-Ladefehler:', e); }
-  try {
-    fillShopDropdown();
-    fillEmpDropdown();
-    fillCoachShopDropdown();
-    fillCoachEmpDropdown();
-  } catch(e){ console.error('Dropdown-Ladefehler:', e); }
-  try { renderAll(); } catch(e){ console.error('Render-Fehler:', e); }
+  await loadSkipLimits();
+  fillShopDropdown();
+  fillEmpDropdown();
+  fillCoachShopDropdown();
+  fillCoachEmpDropdown();
+  renderAll();
 }
 
 // ── Coaching-Feldschlüssel: 1:1 wie im Pencil Selling ──
@@ -752,94 +751,85 @@ function skipMsg(text, ok){
 
 // ── Limit hochsetzen (oder runter) ──
 async function setLimit(i){
-  const g = skipAgents[i]; if (!g) return;
+  const a = skipAgents[i]; if (!a) return;
   const inp = document.getElementById('lim_'+i);
   const v = parseInt(inp && inp.value, 10);
   if (!Number.isFinite(v) || v < 0){ skipMsg('❌ Ungültiges Limit.', false); return; }
   try {
-    for (const a of g.variants){
-      await db.collection('skip_limits').doc('limit_'+a).set({
-        max_limit: v,
-        user: a,
-        updatedAt: new Date().toISOString()
-      }, { merge: true });
-      if (skipData[a]) skipData[a].limit = v;
-    }
+    await db.collection('skip_limits').doc('limit_'+a).set({
+      max_limit: v,
+      user: a,
+      updatedAt: new Date().toISOString()
+    }, { merge: true });
+    skipData[a].limit = v;
     renderSkip();
-    skipMsg('✅ Limit für ' + g.display + ' auf ' + v + ' gesetzt. Gilt sofort beim nächsten Überspringen-Versuch.', true);
+    skipMsg('✅ Limit für ' + a + ' auf ' + v + ' gesetzt. Gilt sofort beim nächsten Überspringen-Versuch.', true);
   } catch(e){ skipMsg('❌ Fehler: ' + e.message, false); }
 }
 
 // ── Mitarbeiter komplett freischalten / wieder sperren ──
 async function toggleExempt(i){
-  const g = skipAgents[i]; if (!g) return;
-  const neu = !g.exempt;
+  const a = skipAgents[i]; if (!a) return;
+  const neu = !skipData[a].exempt;
   const txt = neu
-    ? '"' + g.display + '" komplett freischalten?\n\n' +
+    ? '"' + a + '" komplett freischalten?\n\n' +
       '• Unbegrenzt überspringen (ohne Grund-Abfrage)\n' +
       '• Skips werden nicht mehr gezählt\n' +
       '• Beratungen zählen nicht in KPIs, Quoten und Coaching\n' +
       '  (bleiben aber in der Mitarbeiter-Tabelle sichtbar)'
-    : 'Freischaltung von "' + g.display + '" aufheben?\n\nEr zählt danach wieder ganz normal in die Wertung.';
+    : 'Freischaltung von "' + a + '" aufheben?\n\nEr zählt danach wieder ganz normal in die Wertung.';
   if (!confirm(txt)) return;
   try {
-    for (const a of g.variants){
-      await db.collection('skip_limits').doc('limit_'+a).set({
-        exempt: neu,
-        max_limit: (skipData[a] && skipData[a].limit) || 15,
-        user: a, agent: a,
-        updatedAt: new Date().toISOString()
-      }, { merge: true });
-      if (skipData[a]) skipData[a].exempt = neu;
-    }
+    await db.collection('skip_limits').doc('limit_'+a).set({
+      exempt: neu,
+      max_limit: skipData[a].limit || 15,
+      user: a, agent: a,
+      updatedAt: new Date().toISOString()
+    }, { merge: true });
+    skipData[a].exempt = neu;
     renderAll();
     skipMsg(neu
-      ? '✅ ' + g.display + ' ist freigeschaltet – unbegrenzt skippen, außer Wertung.'
-      : '✅ Freischaltung von ' + g.display + ' aufgehoben – zählt wieder normal.', true);
+      ? '✅ ' + a + ' ist freigeschaltet – unbegrenzt skippen, außer Wertung.'
+      : '✅ Freischaltung von ' + a + ' aufgehoben – zählt wieder normal.', true);
   } catch(e){ skipMsg('❌ Fehler: ' + e.message, false); }
 }
 
 // ── Skip-Zähler des aktuellen Monats auf 0 ──
 async function resetSkip(i){
-  const g = skipAgents[i]; if (!g) return;
-  if (!confirm('Skip-Zähler von "' + g.display + '" für diesen Monat auf 0 zurücksetzen?')) return;
+  const a = skipAgents[i]; if (!a) return;
+  if (!confirm('Skip-Zähler von "' + a + '" für diesen Monat auf 0 zurücksetzen?')) return;
   try {
-    for (const a of g.variants){
-      await db.collection('skip_limits').doc('skip_'+a+'_'+monthKey()).set({
-        count: 0,
-        user: a,
-        month: monthKey(),
-        resetAt: new Date().toISOString()
-      }, { merge: true });
-      if (skipData[a]) skipData[a].count = 0;
-    }
+    await db.collection('skip_limits').doc('skip_'+a+'_'+monthKey()).set({
+      count: 0,
+      user: a,
+      month: monthKey(),
+      resetAt: new Date().toISOString()
+    }, { merge: true });
+    skipData[a].count = 0;
     renderSkip();
-    skipMsg('✅ Zähler von ' + g.display + ' steht wieder auf 0 – Überspringen ist wieder möglich.', true);
+    skipMsg('✅ Zähler von ' + a + ' steht wieder auf 0 – Überspringen ist wieder möglich.', true);
   } catch(e){ skipMsg('❌ Fehler: ' + e.message, false); }
 }
 
 // ── ALLE Vorgänge (analytics) eines Mitarbeiters löschen ──
 async function delAgentRows(i){
-  const g = skipAgents[i]; if (!g) return;
-  const eigene = rows.filter(r => g.variants.includes((r.user||'').toString().trim()));
-  if (!eigene.length){ skipMsg('Keine Vorgänge von ' + g.display + ' gefunden.', false); return; }
+  const a = skipAgents[i]; if (!a) return;
+  const eigene = rows.filter(r => (r.user||'').toString().trim() === a);
+  if (!eigene.length){ skipMsg('Keine Vorgänge von ' + a + ' gefunden.', false); return; }
   const sicher = prompt(
-    '⚠️ ACHTUNG: Es werden ' + eigene.length + ' Vorgänge von "' + g.display + '" ENDGÜLTIG gelöscht\n' +
+    '⚠️ ACHTUNG: Es werden ' + eigene.length + ' Vorgänge von "' + a + '" ENDGÜLTIG gelöscht\n' +
     '(Beratungen, Statistik, Coaching-Daten, Skip-Gründe).\n\n' +
-    (g.variants.length > 1 ? 'Betrifft alle Schreibweisen: ' + g.variants.join(', ') + '\n\n' : '') +
     'Zum Bestätigen bitte LÖSCHEN eintippen:'
   );
   if (sicher !== 'LÖSCHEN'){ skipMsg('Abgebrochen – nichts gelöscht.', false); return; }
   try {
-    // Zusätzlich direkt in Firestore nach user suchen (falls mehr als die geladenen Zeilen)
+    // Zusätzlich direkt in Firestore nach user suchen (falls mehr als die geladenen 3000 Zeilen)
     const ids = new Map();
     eigene.forEach(r => { if (r.__id) ids.set(r.__id, r.__col || 'analytics'); });
-    for (const a of g.variants){
-      try {
-        const snap = await db.collection('analytics').where('user','==',a).get();
-        snap.docs.forEach(d => ids.set(d.id, 'analytics'));
-      } catch(_){}
-    }
+    try {
+      const snap = await db.collection('analytics').where('user','==',a).get();
+      snap.docs.forEach(d => ids.set(d.id, 'analytics'));
+    } catch(_){}
     // In Batches à 400 löschen
     const entries = [...ids.entries()];
     for (let s = 0; s < entries.length; s += 400){
@@ -848,44 +838,27 @@ async function delAgentRows(i){
       await batch.commit();
     }
     // Lokal entfernen und alles neu aufbauen
-    rows = rows.filter(r => !g.variants.includes((r.user||'').toString().trim()));
+    rows = rows.filter(r => (r.user||'').toString().trim() !== a);
     fillShopDropdown();
     window.rows = rows;
     try { fillShopSuggestions(); } catch(e){}
     fillEmpDropdown();
     renderAll();
-    skipMsg('✅ ' + entries.length + ' Vorgänge von ' + g.display + ' gelöscht.', true);
+    skipMsg('✅ ' + entries.length + ' Vorgänge von ' + a + ' gelöscht.', true);
   } catch(e){ skipMsg('❌ Fehler beim Löschen: ' + e.message, false); }
 }
 
 function monthKey(){ const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); }
 
-// Normalisierter Vergleichsschlüssel für Mitarbeiternamen, um Tippfehler-/
-// Schreibweisen-Duplikate (z. B. "Diego da Silva" vs. "Diego da SIlva")
-// zusammenzuführen, ohne die Firestore-Dokumente selbst umzubenennen.
-function normName(n){ return (n||'').toString().trim().replace(/\s+/g,' ').toLowerCase(); }
-
 async function loadSkipLimits(){
   skipData = {};
   const agents = [...new Set(rows.map(r => (r.user||'').toString().trim()).filter(u => u && u !== '–' && u !== 'Unbekannt'))];
   const mk = monthKey();
-  // Statt pro Mitarbeiter zwei einzelne Requests (2×N, sequentiell) EINMAL
-  // die komplette (kleine) skip_limits-Collection laden. Bei mehr geladener
-  // Analytics-Historie wächst N und die alte Variante wurde spürbar langsam
-  // bis hängend – dieser eine Request bleibt unabhängig von N schnell.
-  const byId = {};
-  try {
-    const snap = await db.collection('skip_limits').get();
-    snap.docs.forEach(d => { byId[d.id] = d.data(); });
-  } catch(_){}
   for (const a of agents){
-    const c = byId['skip_'+a+'_'+mk];
-    const l = byId['limit_'+a];
-    skipData[a] = {
-      count: (c && c.count) || 0,
-      limit: (l && l.max_limit) || 15,
-      exempt: (l && l.exempt) === true
-    };
+    let count = 0, limit = 15, exempt = false;
+    try { const c = await db.collection('skip_limits').doc('skip_'+a+'_'+mk).get(); if (c.exists) count = c.data().count || 0; } catch(_){}
+    try { const l = await db.collection('skip_limits').doc('limit_'+a).get(); if (l.exists){ limit = l.data().max_limit || 15; exempt = l.data().exempt === true; } } catch(_){}
+    skipData[a] = { count, limit, exempt };
   }
 }
 
@@ -1050,40 +1023,21 @@ function renderSkip(){
   }
 
   // Tabelle – nur Mitarbeiter des gewählten Shops
-  const shopAgentsRaw = new Set(SROWS().map(r => (r.user||'').toString().trim()).filter(u => u && u !== '–' && u !== 'Unbekannt'));
+  const shopAgents = new Set(SROWS().map(r => (r.user||'').toString().trim()).filter(u => u && u !== '–' && u !== 'Unbekannt'));
   const noFilter = currentShopFilter() === '__all__' && currentEmpFilter() === '__all__';
-  const rawAgents = Object.keys(skipData).filter(a => noFilter || shopAgentsRaw.has(a));
-
-  // Schreibweisen-Varianten desselben Mitarbeiters zusammenführen (z. B.
-  // "Diego da Silva" / "Diego da SIlva"), damit sie nicht als zwei separate
-  // Mitarbeiter erscheinen. Aktionen (Limit/Reset/Freischalten/Löschen)
-  // wirken danach auf alle Varianten gleichzeitig; die Firestore-Dokumente
-  // pro exakter Schreibweise bleiben unverändert bestehen.
-  const groupsByKey = {};
-  rawAgents.forEach(a => {
-    const key = normName(a);
-    if (!groupsByKey[key]) groupsByKey[key] = { variants: [], display: a, count: 0, limit: 0, exempt: false, __bestCount: -1 };
-    const grp = groupsByKey[key];
-    const d = skipData[a];
-    grp.variants.push(a);
-    grp.count += d.count;
-    grp.limit = Math.max(grp.limit, d.limit);
-    grp.exempt = grp.exempt || d.exempt;
-    if (d.count > grp.__bestCount){ grp.__bestCount = d.count; grp.display = a; }
-  });
-  const agents = Object.values(groupsByKey).sort((x,y) => x.display.localeCompare(y.display,'de'));
+  const agents = Object.keys(skipData).filter(a => noFilter || shopAgents.has(a)).sort();
   skipAgents = agents;   // Reihenfolge merken für die Aktions-Buttons
   const tbl = document.getElementById('skipTable');
   if (!agents.length){ tbl.innerHTML = '<div class="empty">Keine Mitarbeiterdaten für diesen Shop.</div>'; }
   else {
     let h = '<table><tr><th>Mitarbeiter</th><th>Übersprungen (Monat)</th><th>Limit</th><th style="text-align:right">Auslastung</th><th style="text-align:right">Aktionen</th></tr>';
-    agents.forEach((d, i) => {
+    agents.forEach((a, i) => {
+      const d = skipData[a];
       const pct = d.limit ? Math.round(d.count/d.limit*100) : 0;
       const col = pct >= 90 ? '#dc2626' : pct >= 60 ? '#f59e0b' : '#16a34a';
       const gesperrt = !d.exempt && d.count >= d.limit;
       h += '<tr' + (d.exempt ? ' style="background:#f8fafc"' : '') + '>' +
-        '<td style="font-weight:700">'+esc(d.display)+
-          (d.variants.length > 1 ? ' <span class="skipbadge" style="background:#fff7ed;color:#c2410c" title="'+esc(d.variants.join(' · '))+'">⚠ '+d.variants.length+' Schreibweisen zusammengeführt</span>' : '') +
+        '<td style="font-weight:700">'+esc(a)+
           (d.exempt ? ' <span class="skipbadge" style="background:#eff6ff;color:#2563eb">🔓 freigeschaltet</span>' : '') +
           (gesperrt ? ' <span class="skipbadge" style="background:#fef2f2;color:#dc2626">🔒 gesperrt</span>' : '') +'</td>' +
         (d.exempt
@@ -1114,7 +1068,7 @@ function renderSkip(){
     .filter(r => !isExemptRow(r))          // Freigeschaltete tauchen hier nicht auf
     .filter(r => r.skipReasonText && String(r.skipReasonText).trim())
     .map(r => ({ user:(r.user||'–').toString().trim(), ts:r.ts, text:String(r.skipReasonText).trim() }))
-    .sort((a,b) => tsMillis(b.ts) - tsMillis(a.ts));
+    .sort((a,b) => new Date(b.ts) - new Date(a.ts));
 
   // Mitarbeiter-Dropdown für die Gründe-Liste befüllen (unabhängig, damit
   // die Auswahl bei jedem renderSkip() erhalten bleibt).
@@ -1182,24 +1136,8 @@ function renderSkip(){
   box.innerHTML = h;
 }
 
-// Robuste Umwandlung eines ts-Feldwerts in Millisekunden seit Epoch – deckt
-// ISO-String, Zahl, JS-Date UND Firestore-Timestamp-Objekt (compat SDK:
-// .toMillis() bzw. {seconds,nanoseconds}) ab. Für Strings/Zahlen exakt das
-// bisherige Verhalten (Date.parse); Timestamp-Objekte ergaben vorher still
-// NaN und wurden dadurch aus jedem Zeitraum-Filter (außer "Alles") entfernt.
-function tsMillis(ts){
-  if (ts == null) return NaN;
-  if (ts instanceof Date) return ts.getTime();
-  if (typeof ts === 'number') return ts;
-  if (typeof ts === 'object'){
-    if (typeof ts.toMillis === 'function') return ts.toMillis();
-    if (typeof ts.seconds === 'number') return ts.seconds*1000 + Math.round((ts.nanoseconds||0)/1e6);
-  }
-  return Date.parse(ts);
-}
-
 function fmtDate(ts){
-  try { const d=new Date(tsMillis(ts)); return d.toLocaleDateString('de-DE')+' · '+d.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'}); }
+  try { const d=new Date(ts); return d.toLocaleDateString('de-DE')+' · '+d.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'}); }
   catch(e){ return ''; }
 }
 
@@ -1211,7 +1149,7 @@ function exportSkipCSV(){
     .filter(r => r.skipReasonText && String(r.skipReasonText).trim())
     .map(r => ({ user:(r.user||'–').toString().trim(), ts:r.ts, text:String(r.skipReasonText).trim() }))
     .filter(r => reFilter === '__all__' || r.user === reFilter)
-    .sort((a,b) => tsMillis(b.ts) - tsMillis(a.ts));
+    .sort((a,b) => new Date(b.ts) - new Date(a.ts));
   const lines = [['Mitarbeiter','Datum','Grund'].join(';')];
   reasons.forEach(r => lines.push([r.user, fmtDate(r.ts), '"'+r.text.replace(/"/g,'""')+'"'].join(';')));
   const blob = new Blob(['\ufeff'+lines.join('\n')], {type:'text/csv;charset=utf-8'});
@@ -1268,12 +1206,52 @@ function currentWindow(){
   return { from: Date.now() - days*86400000, to: Date.now()+1, label:'Letzte '+days+' Tage' };
 }
 
+// Unterstuetzt alle Datumsformate, die in alten und neuen Analytics-Daten
+// vorkommen koennen: ISO-Text, Millisekunden, Date und Firestore Timestamp.
+function timestampMillis(ts){
+  if (ts == null) return NaN;
+  try {
+    if (typeof ts.toMillis === 'function') return ts.toMillis();
+    if (typeof ts.toDate === 'function') return ts.toDate().getTime();
+    if (ts instanceof Date) return ts.getTime();
+    if (typeof ts === 'number') return ts < 100000000000 ? ts * 1000 : ts;
+    if (typeof ts === 'object'){
+      const sec = Number(ts.seconds != null ? ts.seconds : ts._seconds);
+      const nano = Number(ts.nanoseconds != null ? ts.nanoseconds : ts._nanoseconds) || 0;
+      if (Number.isFinite(sec)) return sec * 1000 + Math.floor(nano / 1000000);
+    }
+    return Date.parse(String(ts));
+  } catch(e){ return NaN; }
+}
+
 function inRange(r){
   const w = currentWindow();
   if (!w) return true;               // "Alles"
-  const t = tsMillis(r.ts);
+  const t = timestampMillis(r.ts);
   if (!Number.isFinite(t)) return false;
   return t >= w.from && t <= w.to;
+}
+
+// Namen zentral bereinigen. Unsichtbare/doppelte Leerzeichen oder andere
+// Gross-/Kleinschreibung duerfen keinen zweiten Mitarbeiter erzeugen.
+function cleanUserName(value){
+  return String(value == null ? '' : value)
+    .replace(/\u00a0/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+function userNameKey(value){
+  return cleanUserName(value).normalize('NFKC').toLocaleLowerCase('de-DE');
+}
+function profileNameByUid(uid){
+  const p = (window.__usrById || {})[cleanUserName(uid)];
+  return cleanUserName(p);
+}
+function userNameOf(r){
+  const uid = cleanUserName(r && (r.userUid || r.userUID));
+  const profileName = uid ? profileNameByUid(uid) : '';
+  const storedName = cleanUserName(r && (r.user || r.userName || r.mitarbeiter));
+  return profileName || storedName || '–';
 }
 
 // ── Shop-Filter (v59) ──
@@ -1303,7 +1281,7 @@ function matchesShop(r){
 function matchesEmp(r){
   const e = currentEmpFilter();
   if (e === '__all__') return true;
-  return (r.user||'').toString().trim() === e;
+  return userNameKey(userNameOf(r)) === userNameKey(e);
 }
 // Zentrale Zeilen-Quelle: Shop UND Mitarbeiter berücksichtigt
 function SROWS(){ return rows.filter(r => matchesShop(r) && matchesEmp(r)); }
@@ -1319,7 +1297,12 @@ function fillEmpDropdown(){
   const sel = document.getElementById('empFilter');
   if (!sel) return;
   const cur = sel.value || '__all__';
-  const agents = [...new Set(shopRows().map(r => (r.user||'').toString().trim()).filter(u => u && u !== '–' && u !== 'Unbekannt'))].sort();
+  const agentMap = new Map();
+  shopRows().forEach(r => {
+    const name = userNameOf(r), key = userNameKey(name);
+    if (key && name !== '–' && key !== 'unbekannt' && !agentMap.has(key)) agentMap.set(key, name);
+  });
+  const agents = [...agentMap.values()].sort((a,b) => a.localeCompare(b, 'de'));
   sel.innerHTML = '<option value="__all__">Alle Mitarbeiter</option>' + agents.map(a => '<option value="'+esc(a)+'">'+esc(a)+'</option>').join('');
   // Auswahl behalten, falls Mitarbeiter im neuen Shop existiert – sonst auf „Alle“
   sel.value = (cur === '__all__' || agents.includes(cur)) ? cur : '__all__';
@@ -1387,7 +1370,7 @@ function renderStats(){
   const total = f.length;
   const abschluss = f.filter(r => r.result === 'Abschluss').length;
   const quote = total ? Math.round(abschluss / total * 100) : 0;
-  const agents = new Set(f.map(r => r.user).filter(u => u && u !== '–')).size;
+  const agents = new Set(f.map(r => userNameKey(userNameOf(r))).filter(Boolean)).size;
 
   document.getElementById('kpis').innerHTML =
     kpi('Beratungen', total, '', '#0f172a') +
@@ -1444,13 +1427,16 @@ function renderStats(){
   const ISTk = IST_KEYS.map(([k])=>k);
   const byA = {};
   fAllNoEmp.forEach(r => {
-    const u = r.user || '–';
+    const u = userNameOf(r);
     if (u === '–') return;
-    if (!byA[u]) byA[u] = { u, total:0, ab:0, ex:isExemptRow(r), complete:0 };
-    byA[u].total++;
-    if (r.result === 'Abschluss') byA[u].ab++;
+    const key = userNameKey(u);
+    if (!key) return;
+    if (!byA[key]) byA[key] = { u, total:0, ab:0, ex:isExemptRow(r), complete:0 };
+    byA[key].ex = byA[key].ex || isExemptRow(r);
+    byA[key].total++;
+    if (r.result === 'Abschluss') byA[key].ab++;
     const cs = r.canvasStats||{};
-    if (ISTk.every(k => cs[k] && cs[k].used)) byA[u].complete++;
+    if (ISTk.every(k => cs[k] && cs[k].used)) byA[key].complete++;
   });
   Object.values(byA).forEach(a => {
     a.quote = a.total ? Math.round(a.ab / a.total * 100) : 0;
@@ -1660,7 +1646,17 @@ async function loadUsers(){
     await ensureAdminProfile();
     const snap = await getAuthDb().collection('users').get();
     window.__usrRows = snap.docs.map(d => Object.assign({ id: d.id }, d.data()));
+    window.__usrById = {};
+    window.__usrRows.forEach(r => {
+      const name = cleanUserName(r.name || ((r.vorname||'')+' '+(r.nachname||'')).trim());
+      if (r.id && name) window.__usrById[r.id] = name;
+    });
     renderUsers();
+    // Analytics kann schneller geladen sein als die Benutzerprofile. Nach dem
+    // Aufbau der UID->Name-Zuordnung deshalb Statistik und Filter aktualisieren.
+    fillEmpDropdown();
+    fillCoachEmpDropdown();
+    renderAll();
   } catch(e){
     box.innerHTML = '<div class="empty">Fehler: '+esc(e.message||'')+'</div>';
   }
