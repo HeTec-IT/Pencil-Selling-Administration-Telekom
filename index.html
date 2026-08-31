@@ -699,7 +699,7 @@ window.addEventListener('beforeunload', (e) => {
 // ══ STATISTIK ══
 async function loadStats(){
   try {
-    const snap = await db.collection('analytics').orderBy('ts','desc').limit(3000).get();
+    const snap = await db.collection('analytics').orderBy('ts','desc').limit(20000).get();
     rows = snap.docs.map(d => Object.assign({ __id:d.id, __col:'analytics' }, d.data()));
   } catch(e){
     // Fallback: manche Setups nutzen andere Collection-Namen
@@ -745,85 +745,94 @@ function skipMsg(text, ok){
 
 // ── Limit hochsetzen (oder runter) ──
 async function setLimit(i){
-  const a = skipAgents[i]; if (!a) return;
+  const g = skipAgents[i]; if (!g) return;
   const inp = document.getElementById('lim_'+i);
   const v = parseInt(inp && inp.value, 10);
   if (!Number.isFinite(v) || v < 0){ skipMsg('❌ Ungültiges Limit.', false); return; }
   try {
-    await db.collection('skip_limits').doc('limit_'+a).set({
-      max_limit: v,
-      user: a,
-      updatedAt: new Date().toISOString()
-    }, { merge: true });
-    skipData[a].limit = v;
+    for (const a of g.variants){
+      await db.collection('skip_limits').doc('limit_'+a).set({
+        max_limit: v,
+        user: a,
+        updatedAt: new Date().toISOString()
+      }, { merge: true });
+      if (skipData[a]) skipData[a].limit = v;
+    }
     renderSkip();
-    skipMsg('✅ Limit für ' + a + ' auf ' + v + ' gesetzt. Gilt sofort beim nächsten Überspringen-Versuch.', true);
+    skipMsg('✅ Limit für ' + g.display + ' auf ' + v + ' gesetzt. Gilt sofort beim nächsten Überspringen-Versuch.', true);
   } catch(e){ skipMsg('❌ Fehler: ' + e.message, false); }
 }
 
 // ── Mitarbeiter komplett freischalten / wieder sperren ──
 async function toggleExempt(i){
-  const a = skipAgents[i]; if (!a) return;
-  const neu = !skipData[a].exempt;
+  const g = skipAgents[i]; if (!g) return;
+  const neu = !g.exempt;
   const txt = neu
-    ? '"' + a + '" komplett freischalten?\n\n' +
+    ? '"' + g.display + '" komplett freischalten?\n\n' +
       '• Unbegrenzt überspringen (ohne Grund-Abfrage)\n' +
       '• Skips werden nicht mehr gezählt\n' +
       '• Beratungen zählen nicht in KPIs, Quoten und Coaching\n' +
       '  (bleiben aber in der Mitarbeiter-Tabelle sichtbar)'
-    : 'Freischaltung von "' + a + '" aufheben?\n\nEr zählt danach wieder ganz normal in die Wertung.';
+    : 'Freischaltung von "' + g.display + '" aufheben?\n\nEr zählt danach wieder ganz normal in die Wertung.';
   if (!confirm(txt)) return;
   try {
-    await db.collection('skip_limits').doc('limit_'+a).set({
-      exempt: neu,
-      max_limit: skipData[a].limit || 15,
-      user: a, agent: a,
-      updatedAt: new Date().toISOString()
-    }, { merge: true });
-    skipData[a].exempt = neu;
+    for (const a of g.variants){
+      await db.collection('skip_limits').doc('limit_'+a).set({
+        exempt: neu,
+        max_limit: (skipData[a] && skipData[a].limit) || 15,
+        user: a, agent: a,
+        updatedAt: new Date().toISOString()
+      }, { merge: true });
+      if (skipData[a]) skipData[a].exempt = neu;
+    }
     renderAll();
     skipMsg(neu
-      ? '✅ ' + a + ' ist freigeschaltet – unbegrenzt skippen, außer Wertung.'
-      : '✅ Freischaltung von ' + a + ' aufgehoben – zählt wieder normal.', true);
+      ? '✅ ' + g.display + ' ist freigeschaltet – unbegrenzt skippen, außer Wertung.'
+      : '✅ Freischaltung von ' + g.display + ' aufgehoben – zählt wieder normal.', true);
   } catch(e){ skipMsg('❌ Fehler: ' + e.message, false); }
 }
 
 // ── Skip-Zähler des aktuellen Monats auf 0 ──
 async function resetSkip(i){
-  const a = skipAgents[i]; if (!a) return;
-  if (!confirm('Skip-Zähler von "' + a + '" für diesen Monat auf 0 zurücksetzen?')) return;
+  const g = skipAgents[i]; if (!g) return;
+  if (!confirm('Skip-Zähler von "' + g.display + '" für diesen Monat auf 0 zurücksetzen?')) return;
   try {
-    await db.collection('skip_limits').doc('skip_'+a+'_'+monthKey()).set({
-      count: 0,
-      user: a,
-      month: monthKey(),
-      resetAt: new Date().toISOString()
-    }, { merge: true });
-    skipData[a].count = 0;
+    for (const a of g.variants){
+      await db.collection('skip_limits').doc('skip_'+a+'_'+monthKey()).set({
+        count: 0,
+        user: a,
+        month: monthKey(),
+        resetAt: new Date().toISOString()
+      }, { merge: true });
+      if (skipData[a]) skipData[a].count = 0;
+    }
     renderSkip();
-    skipMsg('✅ Zähler von ' + a + ' steht wieder auf 0 – Überspringen ist wieder möglich.', true);
+    skipMsg('✅ Zähler von ' + g.display + ' steht wieder auf 0 – Überspringen ist wieder möglich.', true);
   } catch(e){ skipMsg('❌ Fehler: ' + e.message, false); }
 }
 
 // ── ALLE Vorgänge (analytics) eines Mitarbeiters löschen ──
 async function delAgentRows(i){
-  const a = skipAgents[i]; if (!a) return;
-  const eigene = rows.filter(r => (r.user||'').toString().trim() === a);
-  if (!eigene.length){ skipMsg('Keine Vorgänge von ' + a + ' gefunden.', false); return; }
+  const g = skipAgents[i]; if (!g) return;
+  const eigene = rows.filter(r => g.variants.includes((r.user||'').toString().trim()));
+  if (!eigene.length){ skipMsg('Keine Vorgänge von ' + g.display + ' gefunden.', false); return; }
   const sicher = prompt(
-    '⚠️ ACHTUNG: Es werden ' + eigene.length + ' Vorgänge von "' + a + '" ENDGÜLTIG gelöscht\n' +
+    '⚠️ ACHTUNG: Es werden ' + eigene.length + ' Vorgänge von "' + g.display + '" ENDGÜLTIG gelöscht\n' +
     '(Beratungen, Statistik, Coaching-Daten, Skip-Gründe).\n\n' +
+    (g.variants.length > 1 ? 'Betrifft alle Schreibweisen: ' + g.variants.join(', ') + '\n\n' : '') +
     'Zum Bestätigen bitte LÖSCHEN eintippen:'
   );
   if (sicher !== 'LÖSCHEN'){ skipMsg('Abgebrochen – nichts gelöscht.', false); return; }
   try {
-    // Zusätzlich direkt in Firestore nach user suchen (falls mehr als die geladenen 3000 Zeilen)
+    // Zusätzlich direkt in Firestore nach user suchen (falls mehr als die geladenen Zeilen)
     const ids = new Map();
     eigene.forEach(r => { if (r.__id) ids.set(r.__id, r.__col || 'analytics'); });
-    try {
-      const snap = await db.collection('analytics').where('user','==',a).get();
-      snap.docs.forEach(d => ids.set(d.id, 'analytics'));
-    } catch(_){}
+    for (const a of g.variants){
+      try {
+        const snap = await db.collection('analytics').where('user','==',a).get();
+        snap.docs.forEach(d => ids.set(d.id, 'analytics'));
+      } catch(_){}
+    }
     // In Batches à 400 löschen
     const entries = [...ids.entries()];
     for (let s = 0; s < entries.length; s += 400){
@@ -832,17 +841,22 @@ async function delAgentRows(i){
       await batch.commit();
     }
     // Lokal entfernen und alles neu aufbauen
-    rows = rows.filter(r => (r.user||'').toString().trim() !== a);
+    rows = rows.filter(r => !g.variants.includes((r.user||'').toString().trim()));
     fillShopDropdown();
     window.rows = rows;
     try { fillShopSuggestions(); } catch(e){}
     fillEmpDropdown();
     renderAll();
-    skipMsg('✅ ' + entries.length + ' Vorgänge von ' + a + ' gelöscht.', true);
+    skipMsg('✅ ' + entries.length + ' Vorgänge von ' + g.display + ' gelöscht.', true);
   } catch(e){ skipMsg('❌ Fehler beim Löschen: ' + e.message, false); }
 }
 
 function monthKey(){ const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); }
+
+// Normalisierter Vergleichsschlüssel für Mitarbeiternamen, um Tippfehler-/
+// Schreibweisen-Duplikate (z. B. "Diego da Silva" vs. "Diego da SIlva")
+// zusammenzuführen, ohne die Firestore-Dokumente selbst umzubenennen.
+function normName(n){ return (n||'').toString().trim().replace(/\s+/g,' ').toLowerCase(); }
 
 async function loadSkipLimits(){
   skipData = {};
@@ -1017,21 +1031,40 @@ function renderSkip(){
   }
 
   // Tabelle – nur Mitarbeiter des gewählten Shops
-  const shopAgents = new Set(SROWS().map(r => (r.user||'').toString().trim()).filter(u => u && u !== '–' && u !== 'Unbekannt'));
+  const shopAgentsRaw = new Set(SROWS().map(r => (r.user||'').toString().trim()).filter(u => u && u !== '–' && u !== 'Unbekannt'));
   const noFilter = currentShopFilter() === '__all__' && currentEmpFilter() === '__all__';
-  const agents = Object.keys(skipData).filter(a => noFilter || shopAgents.has(a)).sort();
+  const rawAgents = Object.keys(skipData).filter(a => noFilter || shopAgentsRaw.has(a));
+
+  // Schreibweisen-Varianten desselben Mitarbeiters zusammenführen (z. B.
+  // "Diego da Silva" / "Diego da SIlva"), damit sie nicht als zwei separate
+  // Mitarbeiter erscheinen. Aktionen (Limit/Reset/Freischalten/Löschen)
+  // wirken danach auf alle Varianten gleichzeitig; die Firestore-Dokumente
+  // pro exakter Schreibweise bleiben unverändert bestehen.
+  const groupsByKey = {};
+  rawAgents.forEach(a => {
+    const key = normName(a);
+    if (!groupsByKey[key]) groupsByKey[key] = { variants: [], display: a, count: 0, limit: 0, exempt: false, __bestCount: -1 };
+    const grp = groupsByKey[key];
+    const d = skipData[a];
+    grp.variants.push(a);
+    grp.count += d.count;
+    grp.limit = Math.max(grp.limit, d.limit);
+    grp.exempt = grp.exempt || d.exempt;
+    if (d.count > grp.__bestCount){ grp.__bestCount = d.count; grp.display = a; }
+  });
+  const agents = Object.values(groupsByKey).sort((x,y) => x.display.localeCompare(y.display,'de'));
   skipAgents = agents;   // Reihenfolge merken für die Aktions-Buttons
   const tbl = document.getElementById('skipTable');
   if (!agents.length){ tbl.innerHTML = '<div class="empty">Keine Mitarbeiterdaten für diesen Shop.</div>'; }
   else {
     let h = '<table><tr><th>Mitarbeiter</th><th>Übersprungen (Monat)</th><th>Limit</th><th style="text-align:right">Auslastung</th><th style="text-align:right">Aktionen</th></tr>';
-    agents.forEach((a, i) => {
-      const d = skipData[a];
+    agents.forEach((d, i) => {
       const pct = d.limit ? Math.round(d.count/d.limit*100) : 0;
       const col = pct >= 90 ? '#dc2626' : pct >= 60 ? '#f59e0b' : '#16a34a';
       const gesperrt = !d.exempt && d.count >= d.limit;
       h += '<tr' + (d.exempt ? ' style="background:#f8fafc"' : '') + '>' +
-        '<td style="font-weight:700">'+esc(a)+
+        '<td style="font-weight:700">'+esc(d.display)+
+          (d.variants.length > 1 ? ' <span class="skipbadge" style="background:#fff7ed;color:#c2410c" title="'+esc(d.variants.join(' · '))+'">⚠ '+d.variants.length+' Schreibweisen zusammengeführt</span>' : '') +
           (d.exempt ? ' <span class="skipbadge" style="background:#eff6ff;color:#2563eb">🔓 freigeschaltet</span>' : '') +
           (gesperrt ? ' <span class="skipbadge" style="background:#fef2f2;color:#dc2626">🔒 gesperrt</span>' : '') +'</td>' +
         (d.exempt
